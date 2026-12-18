@@ -25,6 +25,8 @@ FILES = (
 
 def build():
     pending = {str(p.relative_to(BASE)) for p in BASE.rglob("*") if p.suffix in (".py", ".json")}
+    if BASE.is_symlink() or any(p.is_symlink() for p in BASE.rglob("*")):
+        raise ValueError("Do not package linked component files")
     if pending != set(FILES):
         raise ValueError("Check the component file list")
     manifest = json.loads((BASE / "manifest.json").read_bytes())

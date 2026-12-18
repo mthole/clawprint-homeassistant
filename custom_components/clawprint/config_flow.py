@@ -32,7 +32,10 @@ class ClawprintConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 doc = parse_code(values[CONF_PASSWORD])
                 client = await self.hass.async_add_executor_job(Connection, doc)
-                status = await client.status(async_get_clientsession(self.hass))
+                status = await client.installation(
+                    async_get_clientsession(self.hass),
+                    original=entry.data.get("original_printer") if entry else None,
+                )
             except ValueError, ssl.SSLError:
                 errors["base"] = "invalid_code"
             except Unauthorized:
@@ -44,6 +47,11 @@ class ClawprintConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(status["instance"])
                 data = {CONF_PASSWORD: values[CONF_PASSWORD].strip()}
+                original = status.get("original") or (
+                    entry.data.get("original_printer") if entry else None
+                )
+                if original:
+                    data["original_printer"] = original
                 if entry is not None:
                     self._abort_if_unique_id_mismatch()
                     return self.async_update_reload_and_abort(entry, data=data)

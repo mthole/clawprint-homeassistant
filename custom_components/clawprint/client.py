@@ -1,7 +1,8 @@
-"""Read-only Clawprint v1 status and video over verified HTTPS."""
+"""Read-only Clawprint printer status and video over verified HTTPS."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
@@ -25,6 +26,72 @@ class Unauthorized(Exception):
 
 class Offline(Exception):
     """The server or its camera is unavailable."""
+
+
+class Missing(Offline):
+    """A pruned printer or a server that predates the directory."""
+
+
+PRIMARY = "original"
+
+
+def canonical(value: str) -> str:
+    if not isinstance(value, str):
+        raise InvalidResponse
+    try:
+        if str(UUID(value)) == value:
+            return value
+    except ValueError:
+        pass
+    raise InvalidResponse
+
+
+def video_path(printer: str | None, resource: str) -> str:
+    if resource not in ("frame.jpeg", "stream.ts"):
+        raise ValueError
+    return ("/live" if printer is None else "/live/printers/" + canonical(printer)) + "/" + resource
+
+
+def permitted(path: str) -> bool:
+    if path in ("/ha/status", "/ha/printers", "/live/frame.jpeg", "/live/stream.ts"):
+        return True
+    parts = path.split("/")
+    if len(parts) != 5 or parts[0] or parts[2] != "printers":
+        return False
+    try:
+        canonical(parts[3])
+    except InvalidResponse:
+        return False
+    return (parts[1], parts[4]) in (("ha", "status"), ("live", "frame.jpeg"), ("live", "stream.ts"))
+
+
+def validate_directory(data, expected, original=None):
+    """A reordered list never changes the identity behind an existing sensor."""
+    try:
+        instance = canonical(data["instance"])
+        if expected is not None and instance != expected:
+            raise InvalidResponse
+        items = data["printers"]
+        if not isinstance(items, list) or len(items) > 4:
+            raise InvalidResponse
+        found = set()
+        primary = None
+        for p in items:
+            pid = canonical(p["id"])
+            if pid in found or type(p["legacy"]) is not bool:
+                raise InvalidResponse
+            found.add(pid)
+            if not isinstance(p["label"], str) or not 1 <= len(p["label"]) <= 80:
+                raise InvalidResponse
+            if p["legacy"]:
+                if primary or (original is not None and pid != original):
+                    raise InvalidResponse
+                primary = pid
+            elif pid == original:
+                raise InvalidResponse
+        return instance, items, primary
+    except KeyError, ValueError, TypeError, AttributeError:
+        raise InvalidResponse from None
 
 
 def parse_code(raw: str) -> dict[str, str]:
@@ -64,7 +131,7 @@ def parse_code(raw: str) -> dict[str, str]:
     return doc
 
 
-def validate(data: Any, expected: str | None) -> dict[str, Any]:
+def validate(data: Any, expected: str | None, printer: str | None = None) -> dict[str, Any]:
     """Fail a poll as a whole before exposing corrupt or cross-printer data."""
     try:
         if not isinstance(data, dict) or data["schema"] != 1:
@@ -72,6 +139,8 @@ def validate(data: Any, expected: str | None) -> dict[str, Any]:
         instance = str(UUID(data["instance"]))
         if (expected and instance != expected) or instance != data["instance"]:
             raise ValueError
+        if data.get("printerID") != printer:
+            raise InvalidResponse
         if not isinstance(data["name"], str) or not data["name"]:
             raise ValueError
         if type(data["online"]) is not bool or type(data["camera"]) is not bool:
@@ -156,7 +225,7 @@ class Connection:
 
     @asynccontextmanager
     async def get(self, session: aiohttp.ClientSession, path: str):
-        if path not in {"/ha/status", "/live/frame.jpeg", "/live/stream.ts"}:
+        if not permitted(path):
             raise ValueError
         timeout = aiohttp.ClientTimeout(
             total=None if path.endswith(".ts") else 12, connect=6, sock_read=12
@@ -171,6 +240,8 @@ class Connection:
             ) as res:
                 if res.status in (401, 403):
                     raise Unauthorized
+                if res.status == 404:
+                    raise Missing
                 if res.status != 200:
                     raise Offline
                 yield res
@@ -187,17 +258,51 @@ class Connection:
             return bytes(result)
 
     async def status(
-        self, session: aiohttp.ClientSession, expected: str | None = None
+        self,
+        session: aiohttp.ClientSession,
+        expected: str | None = None,
+        printer: str | None = None,
     ) -> dict[str, Any]:
+        path = "/ha/status" if printer is None else "/ha/printers/" + canonical(printer) + "/status"
         try:
             return validate(
-                json.loads(await self.read(session, "/ha/status", 256 * 1024)), expected
+                json.loads(await self.read(session, path, 256 * 1024)), expected, printer
             )
         except ValueError, RecursionError:
             raise InvalidResponse from None
 
-    async def still(self, session: aiohttp.ClientSession) -> bytes:
-        jpeg = await self.read(session, "/live/frame.jpeg", 8 * 1024 * 1024)
+    async def installation(self, session, expected=None, original=None):
+        """Fetch the authorized directory, then poll its printers concurrently."""
+        try:
+            raw = await self.read(session, "/ha/printers", 32768)
+        except Missing:
+            # Only a missing directory selects the original single-printer protocol.
+            # A missing scoped status is never retried against another printer.
+            data = await self.status(session, expected)
+            return {"instance": data["instance"], "name": data["name"], "printers": {PRIMARY: data}}
+        try:
+            instance, items, first = validate_directory(json.loads(raw), expected, original)
+        except ValueError, RecursionError:
+            raise InvalidResponse from None
+
+        async def read_one(item):
+            pid = item["id"]
+            try:
+                status = await self.status(session, instance, pid)
+            except Offline, InvalidResponse:
+                return None
+            status["name"] = item["label"]
+            return (PRIMARY if item["legacy"] else pid), status
+
+        rows = await asyncio.gather(*(read_one(p) for p in items))
+        results = dict(row for row in rows if row is not None)
+        if items and not results:
+            raise Offline
+        name = items[0]["label"] if len(items) == 1 else "Clawprint"
+        return {"instance": instance, "name": name, "original": first, "printers": results}
+
+    async def still(self, session: aiohttp.ClientSession, printer: str | None = None) -> bytes:
+        jpeg = await self.read(session, video_path(printer, "frame.jpeg"), 8 * 1024 * 1024)
         if not jpeg.startswith(b"\xff\xd8"):
             raise InvalidResponse
         return jpeg

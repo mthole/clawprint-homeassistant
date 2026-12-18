@@ -17,7 +17,7 @@ PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT, Platform.C
 
 
 class ClawprintCoordinator(DataUpdateCoordinator[dict]):
-    """One request per server for printer, AMS, balances and history."""
+    """One polling cycle per installation, with independent per-printer results."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: Connection):
         super().__init__(
@@ -30,10 +30,17 @@ class ClawprintCoordinator(DataUpdateCoordinator[dict]):
         self.client = client
         self.session = async_get_clientsession(hass)
         self.instance = entry.unique_id
+        self.original = entry.data.get("original_printer")
 
     async def _async_update_data(self):
         try:
-            return await self.client.status(self.session, self.instance)
+            snapshot = await self.client.installation(self.session, self.instance, self.original)
+            if (pid := snapshot.get("original")) and not self.original:
+                self.original = pid
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, data={**self.config_entry.data, "original_printer": pid}
+                )
+            return snapshot["printers"]
         except Unauthorized:
             raise ConfigEntryAuthFailed("Generate a new Home Assistant viewer code") from None
         except InvalidResponse:

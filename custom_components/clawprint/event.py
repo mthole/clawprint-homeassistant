@@ -6,7 +6,7 @@ from typing import ClassVar
 from homeassistant.components.event import EventEntity
 from homeassistant.core import callback
 
-from .entity import PrinterEntity
+from .entity import PrinterEntity, discover
 
 PARALLEL_UPDATES = 0
 EVENT_TYPES = {
@@ -58,14 +58,14 @@ class PrinterEvents(PrinterEntity, EventEntity):
 
     @property
     def available(self):
-        return self.coordinator.last_update_success
+        return self.printer.accessible
 
     @callback
     def _handle_coordinator_update(self):
         if not self.available:
             self.cursor.last = None
         else:
-            events = self.cursor.advance(self.coordinator.data["events"])
+            events = self.cursor.advance(self.printer.data["events"])
             for event in events:
                 self._trigger_event(EVENT_TYPES[event["type"]], {"reported_at": event["at"]})
                 self.async_write_ha_state()
@@ -75,4 +75,4 @@ class PrinterEvents(PrinterEntity, EventEntity):
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([PrinterEvents(entry.runtime_data)])
+    discover(entry, async_add_entities, lambda c: [PrinterEvents(c)])

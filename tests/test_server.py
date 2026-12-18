@@ -55,7 +55,14 @@ async def test_server(monkeypatch):
                 await bad.status(session)
             print("PASS pinned HTTPS, wrong certificate rejection and warm idle stream")
             assert (await client.still(session)).startswith(b"\xff\xd8")
-            proxy = VideoSource(SimpleNamespace(client=client, session=session))
+            proxy = VideoSource(
+                SimpleNamespace(
+                    coordinator=SimpleNamespace(client=client, session=session),
+                    accessible=True,
+                    printer_id=None,
+                    data={"camera": True, "online": False},
+                )
+            )
             try:
                 url = await proxy.source()
                 assert await proxy.source() == url
@@ -82,3 +89,50 @@ async def test_server(monkeypatch):
             print("PASS revoke and unload")
     finally:
         compose("down", "--volumes", "--timeout", "5")
+
+
+@pytest.mark.skipif(not os.getenv("CLAWPRINT_SERVER_SOURCE"), reason="optional Docker fixture")
+async def test_twin(monkeypatch):
+    root = Path(os.environ["CLAWPRINT_SERVER_SOURCE"])
+    if not (root / "Tests/Smoke/test_multiple.py").exists():
+        pytest.skip("single-printer server")
+    monkeypatch.syspath_prepend(str(root / "Tests/Smoke"))
+    import test_multiple as twin
+    import test_stack as t
+
+    try:
+        a, b, *_ = await asyncio.to_thread(twin.boot)
+        doc = parse_code(t.operator("homeassistant", "twin").decode())
+        client = Connection(doc)
+        async with aiohttp.ClientSession() as session:
+            original = await client.installation(session)
+            assert set(original["printers"]) == {"original"} and original["original"] == a
+            t.operator("printers", "grant", b, "ha-twin")
+            directory = await client.installation(session, original["instance"], a)
+            assert set(directory["printers"]) == {"original", b}
+            assert directory["printers"][b]["units"][0]["humidity"] == 39
+            assert directory["printers"]["original"]["units"][0]["humidity"] == 17
+            streams = []
+            try:
+                for pid in (a, b):
+                    source = VideoSource(
+                        SimpleNamespace(
+                            coordinator=SimpleNamespace(client=client, session=session),
+                            accessible=True,
+                            printer_id=pid,
+                            data={"camera": True, "online": True},
+                        )
+                    )
+                    streams.append(source)
+                urls = await asyncio.gather(*(p.source() for p in streams))
+                sizes = await asyncio.gather(*(asyncio.to_thread(decode, u) for u in urls))
+                assert sizes == [(640, 360), (352, 288)]
+                t.operator("printers", "revoke", b, "ha-twin")
+                with pytest.raises(Offline):
+                    await client.still(session, b)
+                assert (await client.still(session, a)).startswith(b"\xff\xd8")
+                assert set((await client.installation(session))["printers"]) == {"original"}
+            finally:
+                await asyncio.gather(*(p.close() for p in streams))
+    finally:
+        t.compose("down", "--volumes", "--timeout", "5")

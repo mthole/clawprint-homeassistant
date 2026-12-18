@@ -1,12 +1,16 @@
 """Load the real integration in a temporary, loopback-only HA Core instance."""
 
+import json
 from copy import deepcopy
 from pathlib import Path
 
 from homeassistant import bootstrap, config_entries, core, loader
+from homeassistant.components.camera import async_get_stream_source
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import frame
 
-from custom_components.clawprint.client import Connection
+from custom_components.clawprint.client import Connection, Missing
 
 from .test_client import STATUS, code
 
@@ -63,6 +67,10 @@ async def test_core(tmp_path, monkeypatch, unused_tcp_port):
     async def current(*args):
         return deepcopy(data)
 
+    async def no_directory(*args):
+        raise Missing
+
+    monkeypatch.setattr(Connection, "read", no_directory)
     monkeypatch.setattr(Connection, "status", current)
     try:
         assert await bootstrap.async_from_config_dict(
@@ -120,6 +128,7 @@ async def test_core(tmp_path, monkeypatch, unused_tcp_port):
         await coordinator.async_refresh()
         assert state(event.entity_id).attributes["event_type"] == "offline_mid_print"
         assert state("binary_sensor.clawprint_online").state == "off"
+        assert state("camera.clawprint_live").state == "idle"
         assert state("sensor.clawprint_filament").state == "unavailable"
         assert state("sensor.clawprint_spool_128_0").state == "unavailable"
         # Reconnect after transport loss. Don't replay a queued action in HA.
@@ -151,6 +160,93 @@ async def test_core(tmp_path, monkeypatch, unused_tcp_port):
         assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
         await hass.async_block_till_done()
         assert entry.state == config_entries.ConfigEntryState.LOADED
+        await exercise_upgrade(hass, entry, monkeypatch)
         assert await hass.config_entries.async_unload(entry.entry_id)
     finally:
         await hass.async_stop(force=True)
+
+
+async def exercise_upgrade(hass, entry, monkeypatch):
+    """Add, reorder and revoke two identical units during a real Core session."""
+    a = "a2130000-5000-4000-8100-111111111111"
+    b = "b2130000-5000-4000-8100-111111111111"
+    registry = er.async_get(hass)
+    first = "sensor.clawprint_spool_128_0"
+    second = "sensor.clawprint_b2130000_spool_128_0"
+    original = registry.async_get(first)
+    state = hass.states.get
+    data = {a: deepcopy(PRINT), b: deepcopy(PRINT)}
+    data[b]["units"][0]["spools"][0]["percent"] = 78
+    data[b]["units"][0]["humidity"] = 28
+    directory = [{"legacy": p == a, "id": p, "label": "H2C · " + p[:6]} for p in (b, a)]
+    requested = []
+
+    async def read(_self, _session, path, limit):
+        requested.append(path)
+        assert path == "/ha/printers"
+        return json.dumps({"instance": STATUS["instance"], "printers": directory}).encode()
+
+    async def current(_self, _session, instance, pid):
+        assert instance == STATUS["instance"]
+        return deepcopy(data[pid]) | {"printerID": pid}
+
+    monkeypatch.setattr(Connection, "read", read)
+    monkeypatch.setattr(Connection, "status", current)
+
+    async def poll():
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+
+    await poll()
+    assert entry.data["original_printer"] == a
+    assert registry.async_get(first).device_id == original.device_id
+    assert registry.async_get(first).unique_id == original.unique_id
+    assert state(first).state == "31"
+    assert state(second).state == "78"
+    extra_device = registry.async_get(second).device_id
+    assert extra_device and extra_device != original.device_id
+    assert state("sensor.clawprint_b2130000_ams_128_humidity").state == "28"
+    assert state("camera.clawprint_b2130000_live").state == "idle"
+    assert state("event.clawprint_b2130000_print").state == "unknown"
+    second_camera = "camera.clawprint_b2130000_live"
+    old = await async_get_stream_source(hass, second_camera)
+    assert old is not None
+    devices = dr.async_get(hass)
+    devices.async_update_device(extra_device, name_by_user="Workshop")
+    directory.reverse()
+    directory[1]["label"] = "Upstairs"
+    data[b]["events"].append({"id": "7" * 64, "at": 123495, "type": "finished"})
+    before = state("event.clawprint_print").state
+    await poll()
+    assert devices.async_get(extra_device).name == "Upstairs"
+    assert devices.async_get(extra_device).name_by_user == "Workshop"
+    assert state("event.clawprint_print").state == before
+    assert state("event.clawprint_b2130000_print").attributes["event_type"] == "finished"
+    assert state(first).state == "31" and state(second).state == "78"
+    directory.pop(0)
+    await poll()
+    assert state(first).state == "unavailable"
+    assert state("camera.clawprint_live").state == "unavailable"
+    assert state("binary_sensor.clawprint_online").state == "unavailable"
+    assert state(second).state == "78"
+    directory[:] = [{"legacy": True, "id": a, "label": "Renamed"}]
+    await poll()
+    assert state(first).state == "31"
+    assert state(second).state == "unavailable"
+    assert state("camera.clawprint_b2130000_live").state == "unavailable"
+    assert requested == ["/ha/printers"] * 4
+    directory.append({"legacy": False, "id": b, "label": "Upstairs"})
+    await poll()
+    new = await async_get_stream_source(hass, second_camera)
+    assert new is not None and new != old
+    data[b]["camera"] = False
+    await poll()
+    assert state(second_camera).state == "unavailable"
+    assert state("camera.clawprint_live").state == "idle"
+    data[b].update(camera=True, online=False)
+    await poll()
+    assert state(second_camera).state == "unavailable"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(first).device_id == original.device_id
+    assert state(first).state == "31"

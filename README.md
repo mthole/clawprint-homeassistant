@@ -6,7 +6,7 @@ Clawprint handles the spool inventory and optional drying policy. Home Assistant
 
 ## Install
 
-Use Clawprint Server **0.4.0 or later** on your network. This release was tested with **Home Assistant Core 2026.12.2** and an H2C. The integration needs a route from Home Assistant to the server’s HTTPS address. You can leave printer controls disabled.
+For one printer, use Clawprint Server **0.4.0 or later** on your network. Multiple printers require the server’s multi-printer API and this integration at **0.2.0 or later**. The multi-printer tests use **Home Assistant Core 2026.12.2** and two simulated H2Cs. The integration needs a route from Home Assistant to the server’s HTTPS address. You can leave printer controls disabled.
 
 Pick one installation method.
 
@@ -23,9 +23,25 @@ Restart Home Assistant Core after copying the files. To update manually, replace
 
 Treat the code as a password. It grants access to printer status and video until revoked. Home Assistant saves the code in its configuration, so protect your backups. The built-in HTTPS setup pins the server certificate from this code. The integration never needs your printer LAN code, an iPhone pairing or a push account.
 
+## Connect a second printer
+
+Keep the existing integration entry. A server with multiple printers still needs only one Home Assistant code. The original printer keeps its device and entity IDs, so existing automations, history and dashboard cards stay connected.
+
+1. Run `./clawprint printers` on the server and copy the new printer’s ID. Run `./clawprint viewers` to check the Home Assistant account name.
+2. Grant that account access to the new printer. For example, if the printer ID is `84b2e5c7` and the account is `ha-home`, run the following command.
+
+   ```sh
+   ./clawprint printers grant 84b2e5c7 ha-home
+   ```
+
+3. Wait for the next refresh, normally within 15 seconds. Open **Settings → Devices & services → Clawprint**. Each printer has its own device with status, AMS, events and camera. Select entities from that device when making a dashboard card.
+4. To remove only that printer’s access, run `./clawprint printers revoke 84b2e5c7 ha-home`. Its entities become unavailable and its video stops. The other printer continues to update.
+
+A new code for the same server needs its own grants. Renaming a printer keeps its history. Removing it from the server permanently retires that ID. Adding the hardware again creates a new device that needs a new grant.
+
 ## Example dashboard
 
-Add a manual card in the dashboard editor. Adjust entity IDs to match the device page, especially if you have several servers.
+Add a manual card in the dashboard editor. Adjust entity IDs to match the device page, especially if you have several printers.
 
 ```yaml
 type: vertical-stack
@@ -61,7 +77,7 @@ cards:
 | Printer | Connectivity, phase, progress and whether a finished print was collected. Collection is inferred when a closed door opens after completion. |
 | Each AMS | Humidity, measured temperature, drying target, time remaining and whether a cycle is running. Home Assistant displays temperatures in your configured units. |
 | Each bay | Percentage, estimated grams, material, color, active status and source. For example, `sensor.clawprint_spool_0_2` is the third bay of unit 0. A missing estimate stays unknown. |
-| Filament check | `sensor.clawprint_supply` has a per-bay breakdown. The problem sensor turns on for a predicted shortage. Unknown means there isn’t enough verified information to decide. The comparison uses the original slice, not a running weight measurement. |
+| Filament check | `sensor.clawprint_supply` has a per-bay breakdown. The problem sensor turns on for a predicted shortage. Unknown means there isn’t enough verified information to decide. The comparison uses the original slice. |
 | Events | `event.clawprint_print` reports the latest new event, including `filament_shortage`, `filament_runout`, `paused`, `resumed` and `finished`. A prediction is separate from a printer-reported runout. |
 | Camera | Live video and still images through the existing shared feed. The player may take a few seconds to buffer even with a warm server. |
 
@@ -76,7 +92,7 @@ Status refreshes every 15 seconds. Existing events become the baseline when you 
 
 ## Development
 
-Use Python 3.14 in an isolated environment. The tests use a temporary Core instance with a simulated printer. To include the optional Docker test, set `CLAWPRINT_SERVER_SOURCE` to a checked-out [server release](https://github.com/mthole/clawprint-server) with the matching local Linux image and choose an unused test subnet.
+Use Python 3.14 in an isolated environment. The tests use a temporary Core instance with simulated printers. To include the optional Docker test, set `CLAWPRINT_SERVER_SOURCE` to a checked-out [server release](https://github.com/mthole/clawprint-server) with the matching local Linux image and choose an unused test subnet.
 
 ```sh
 python -m venv .venv
@@ -86,5 +102,7 @@ ruff check .
 ruff format --check .
 python -m pytest -q
 ```
+
+To verify the manual install package, run `python scripts/release.py` twice. The ZIP and checksum under `dist/` should be identical on both runs.
 
 Please omit viewer codes, backups, private addresses, filenames and camera images from issue reports. See the [MIT license](LICENSE).

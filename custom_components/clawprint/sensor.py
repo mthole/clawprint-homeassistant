@@ -32,7 +32,7 @@ class Reading(PrinterEntity, SensorEntity):
 
     @property
     def native_value(self):
-        return self.read(self.record)
+        return self.read(self.record) if self.record else None
 
     @property
     def extra_state_attributes(self):
@@ -124,26 +124,26 @@ class Filament(Reading):
         return super().available and "policy" in self.record
 
 
+def printer_entities(c):
+    return [
+        Reading(c, "phase", "Print phase", lambda d: d.get("phase")),
+        Reading(c, "progress", "Print progress", lambda d: d.get("percent"), unit=PERCENTAGE),
+        Reading(
+            c,
+            "supply",
+            "Filament check",
+            lambda d: d.get("supply", {}).get("status"),
+            attrs=lambda d: d.get("supply"),
+        ),
+        Filament(
+            c,
+            "filament",
+            "Automatic drying",
+            lambda d: "on" if d.get("policy", {}).get("enabled") else "off",
+            attrs=lambda d: d.get("policy"),
+        ),
+    ]
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
-    c = entry.runtime_data
-    async_add_entities(
-        [
-            Reading(c, "phase", "Print phase", lambda d: d.get("phase")),
-            Reading(c, "progress", "Print progress", lambda d: d.get("percent"), unit=PERCENTAGE),
-            Reading(
-                c,
-                "supply",
-                "Filament check",
-                lambda d: d.get("supply", {}).get("status"),
-                attrs=lambda d: d.get("supply"),
-            ),
-            Filament(
-                c,
-                "filament",
-                "Automatic drying",
-                lambda d: "on" if d.get("policy", {}).get("enabled") else "off",
-                attrs=lambda d: d.get("policy"),
-            ),
-        ]
-    )
-    discover(entry, async_add_entities, unit_sensors, spool_sensors)
+    discover(entry, async_add_entities, printer_entities, unit_sensors, spool_sensors)

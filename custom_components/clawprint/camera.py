@@ -5,11 +5,21 @@ from secrets import compare_digest, token_urlsafe
 
 from aiohttp import web
 from homeassistant.components.camera import Camera, CameraEntityFeature
+from homeassistant.core import callback
 
-from .client import InvalidResponse, Offline, Unauthorized
-from .entity import PrinterEntity
+from .client import InvalidResponse, Offline, Unauthorized, video_path
+from .entity import PrinterEntity, discover
 
 PARALLEL_UPDATES = 1
+
+
+def can_view(printer):
+    """Legacy cameras were independent of telemetry. Scoped feeds require a verified identity."""
+    return (
+        printer.accessible
+        and printer.data["camera"]
+        and (printer.printer_id is None or printer.data["online"])
+    )
 
 
 class VideoSource:
@@ -21,15 +31,27 @@ class VideoSource:
 
     def __init__(self, c):
         self.coordinator = c
+        self.bound_id = c.printer_id
         self._key = token_urlsafe(32)
         self._runner = None
         self._lock = asyncio.Lock()
         self._closing = False
         self._url = None
 
+    @property
+    def current(self):
+        return (
+            not self._closing
+            and can_view(self.coordinator)
+            and self.bound_id == self.coordinator.printer_id
+        )
+
+    def retire(self):
+        self._closing = True
+
     async def source(self):
         async with self._lock:
-            if self._closing:
+            if not self.current:
                 return None
             if self._runner is None:
                 app = web.Application()
@@ -47,7 +69,7 @@ class VideoSource:
                 finally:
                     if self._runner is None:
                         await runner.cleanup()
-            return self._url
+            return self._url if self.current else None
 
     async def close(self):
         async with self._lock:
@@ -64,17 +86,21 @@ class VideoSource:
             or not compare_digest(request.query.get("auth", "").encode(), self._key.encode())
         ):
             raise web.HTTPForbidden()
-        c = self.coordinator
+        printer = self.coordinator
+        if not self.current:
+            raise web.HTTPBadGateway()
+        c = printer.coordinator
+        pid = printer.printer_id
         response = web.StreamResponse(
             headers={"Content-Type": "video/mp2t", "Cache-Control": "no-store"}
         )
         try:
-            async with c.client.get(c.session, "/live/stream.ts") as source:
-                if source.content_type != "video/mp2t":
+            async with c.client.get(c.session, video_path(pid, "stream.ts")) as source:
+                if not self.current or source.content_type != "video/mp2t":
                     raise InvalidResponse
                 await response.prepare(request)
                 async for chunk in source.content.iter_chunked(65536):
-                    if self._closing:
+                    if not self.current:
                         break
                     await response.write(chunk)
         except ConnectionError, Offline, Unauthorized, InvalidResponse:
@@ -89,25 +115,60 @@ class LiveCamera(PrinterEntity, Camera):
     def __init__(self, coordinator):
         Camera.__init__(self)
         super().__init__(coordinator, "camera", "live", "Live camera")
-        self._video = VideoSource(coordinator)
+        self._video = None
+        self._stream_guard = asyncio.Lock()
 
     @property
     def available(self):
-        return self.coordinator.last_update_success and self.coordinator.data["camera"]
+        return can_view(self.printer)
+
+    async def async_create_stream(self):
+        async with self._stream_guard:
+            stream = await super().async_create_stream() if self.available else None
+            if self._video is None or not self._video.current:
+                self._retire()
+                return None
+            return stream
+
+    @callback
+    def _retire(self):
+        # Invalidate the local capability synchronously, even if a new grant follows immediately.
+        if self._video is not None:
+            self._video.retire()
+            self.hass.async_create_task(self._video.close())
+            self._video = None
+        if self.stream is not None:
+            self.stream.dynamic_stream_settings.preload_stream = False
+            self.hass.async_create_task(self.stream.stop())
+            self.stream = None
+
+    @callback
+    def _handle_coordinator_update(self):
+        if self._video is not None and not self._video.current:
+            self._retire()
+        super()._handle_coordinator_update()
 
     async def async_camera_image(self, width=None, height=None):
+        if not self.available:
+            return None
+        pid = self.printer.printer_id
         try:
-            return await self.coordinator.client.still(self.coordinator.session)
+            frame = await self.coordinator.client.still(self.coordinator.session, pid)
+            return frame if self.available and self.printer.printer_id == pid else None
         except Offline, InvalidResponse, Unauthorized:
             return None
 
     async def stream_source(self):
-        return await self._video.source() if self.available else None
+        if not self.available:
+            return None
+        if self._video is None:
+            self._video = VideoSource(self.printer)
+        return await self._video.source()
 
     async def async_will_remove_from_hass(self):
-        await self._video.close()
+        self._retire()
         await super().async_will_remove_from_hass()
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([LiveCamera(entry.runtime_data)])
+    discover(entry, async_add_entities, lambda c: [LiveCamera(c)])

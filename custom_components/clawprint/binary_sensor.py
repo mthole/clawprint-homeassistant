@@ -15,13 +15,13 @@ class Flag(PrinterEntity, BinarySensorEntity):
 
     @property
     def is_on(self):
-        return self.read(self.record)
+        return self.read(self.record) if self.record else None
 
 
 class Online(Flag):
     @property
     def available(self):
-        return self.coordinator.last_update_success
+        return self.printer.accessible
 
 
 def for_unit(c, unit):
@@ -42,25 +42,25 @@ def shortage(d):
     return status == "short"
 
 
+def printer_entities(c):
+    return [
+        Online(
+            c,
+            "online",
+            "Printer connected",
+            lambda d: d["online"],
+            kind=BinarySensorDeviceClass.CONNECTIVITY,
+        ),
+        Flag(c, "picked_up", "Print collected", lambda d: d.get("pickedUp")),
+        Flag(
+            c,
+            "shortage",
+            "Predicted filament shortage",
+            shortage,
+            kind=BinarySensorDeviceClass.PROBLEM,
+        ),
+    ]
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
-    c = entry.runtime_data
-    async_add_entities(
-        [
-            Online(
-                c,
-                "online",
-                "Printer connected",
-                lambda d: d["online"],
-                kind=BinarySensorDeviceClass.CONNECTIVITY,
-            ),
-            Flag(c, "picked_up", "Print collected", lambda d: d.get("pickedUp")),
-            Flag(
-                c,
-                "shortage",
-                "Predicted filament shortage",
-                shortage,
-                kind=BinarySensorDeviceClass.PROBLEM,
-            ),
-        ]
-    )
-    discover(entry, async_add_entities, for_unit)
+    discover(entry, async_add_entities, printer_entities, for_unit)
