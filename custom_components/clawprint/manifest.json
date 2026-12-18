@@ -1,0 +1,13 @@
+{
+  "domain": "clawprint",
+  "name": "Clawprint",
+  "codeowners": ["@mthole"],
+  "config_flow": true,
+  "dependencies": ["stream"],
+  "documentation": "https://github.com/mthole/clawprint-homeassistant",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/mthole/clawprint-homeassistant/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

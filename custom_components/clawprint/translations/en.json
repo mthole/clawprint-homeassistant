@@ -1,0 +1,40 @@
+{
+  "title": "Clawprint",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Clawprint",
+        "description": "Run `./clawprint homeassistant home` on your server using a new viewer name. Paste the entire code here. This account can read printer status and video.",
+        "data": {
+          "password": "Home Assistant viewer code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect Clawprint",
+        "description": "Run `./clawprint homeassistant home` on your server using a new viewer name. Paste the entire code here. This account can read printer status and video.",
+        "data": {
+          "password": "Home Assistant viewer code"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconnect Clawprint",
+        "description": "Run `./clawprint homeassistant home` on your server using a new viewer name. Paste the entire code here. This account can read printer status and video.",
+        "data": {
+          "password": "Home Assistant viewer code"
+        }
+      }
+    },
+    "error": {
+      "invalid_code": "Paste the full code that starts with clawprint:ha1:.",
+      "cannot_connect": "Check the server address, network and certificate. Generate a new code if the certificate changed.",
+      "invalid_auth": "The viewer was revoked or the server rejected the code.",
+      "invalid_response": "The server did not return compatible printer status."
+    },
+    "abort": {
+      "already_configured": "This Clawprint server is already connected.",
+      "reauth_successful": "Clawprint reconnected.",
+      "reconfigure_successful": "Viewer settings updated.",
+      "wrong_account": "The code belongs to a different Clawprint server."
+    }
+  }
+}
