@@ -6,7 +6,9 @@ Clawprint handles the spool inventory and optional drying policy. Home Assistant
 
 ## Install
 
-For one printer, use Clawprint Server **0.4.0 or later** on your network. Multiple printers require the server’s multi-printer API and this integration at **0.2.0 or later**. The multi-printer tests use **Home Assistant Core 2026.12.2** and simulated H-series and single-nozzle printers. The integration needs a route from Home Assistant to the server’s HTTPS address. You can leave printer controls disabled.
+For one printer, use Clawprint Server **0.4.0 or later** on your network. To see additional printers, install [Clawprint Server 0.7.0 or later](https://github.com/mthole/clawprint-server#upgrade) and this integration at **0.2.0 or later**. The multi-printer tests use **Home Assistant Core 2026.12.2** and simulated H-series and single-nozzle printers. The integration needs a route from Home Assistant to the server’s HTTPS address. You can leave printer controls disabled.
+
+**Upgrading a single printer?** You can leave the existing integration in place when you upgrade the server. If you update the integration too, keep the same config entry so the original entities and their history stay connected.
 
 Pick one installation method.
 
