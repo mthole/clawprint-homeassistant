@@ -25,11 +25,13 @@ class Online(Flag):
 
 
 def for_unit(c, unit):
+    if not unit.get("canDry", True):
+        return
     yield Flag(
         c,
         f"ams_{unit['id']}_drying",
         unit["name"] + " drying",
-        lambda u: u.get("drying", {}).get("minutesLeft", 0) > 0,
+        lambda u: u.get("drying", {}).get("minutesLeft", 0) > 0 if u.get("canDry", True) else None,
         uid=unit["id"],
         kind=BinarySensorDeviceClass.RUNNING,
     )

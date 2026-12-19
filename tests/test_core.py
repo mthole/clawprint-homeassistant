@@ -239,6 +239,23 @@ async def exercise_upgrade(hass, entry, monkeypatch):
     await poll()
     new = await async_get_stream_source(hass, second_camera)
     assert new is not None and new != old
+    data[b]["framesOnly"] = True
+    unit = {"id": 1, "name": "AMS Lite", "humidityLevel": 3, "canDry": False, "spools": []}
+    data[b]["units"].append(unit)
+    await poll()
+    prefix = "sensor.clawprint_b2130000_ams_1_"
+    assert state(second_camera).state == "idle"
+    assert not state(second_camera).attributes["supported_features"]
+    assert await async_get_stream_source(hass, second_camera) is None
+    assert state(prefix + "humidity_level").state == "3"
+    assert state(prefix + "humidity") is None
+    assert state(prefix + "target") is None
+    assert state(prefix + "remaining") is None
+    assert state("binary_sensor.clawprint_b2130000_ams_1_drying") is None
+    unit.update(canDry=True, humidity=31)
+    await poll()
+    assert state(prefix + "humidity").state == "31"
+    assert state(prefix + "remaining").state == "0"
     data[b]["camera"] = False
     await poll()
     assert state(second_camera).state == "unavailable"

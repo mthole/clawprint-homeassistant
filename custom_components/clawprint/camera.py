@@ -43,6 +43,7 @@ class VideoSource:
         return (
             not self._closing
             and can_view(self.coordinator)
+            and not self.coordinator.data.get("framesOnly")
             and self.bound_id == self.coordinator.printer_id
         )
 
@@ -110,7 +111,11 @@ class VideoSource:
 
 
 class LiveCamera(PrinterEntity, Camera):
-    _attr_supported_features = CameraEntityFeature.STREAM
+    @property
+    def supported_features(self):
+        if self.printer.data.get("framesOnly"):
+            return CameraEntityFeature(0)
+        return CameraEntityFeature.STREAM
 
     def __init__(self, coordinator):
         Camera.__init__(self)
@@ -124,7 +129,11 @@ class LiveCamera(PrinterEntity, Camera):
 
     async def async_create_stream(self):
         async with self._stream_guard:
-            stream = await super().async_create_stream() if self.available else None
+            stream = (
+                await super().async_create_stream()
+                if self.available and self.supported_features
+                else None
+            )
             if self._video is None or not self._video.current:
                 self._retire()
                 return None
@@ -159,7 +168,7 @@ class LiveCamera(PrinterEntity, Camera):
             return None
 
     async def stream_source(self):
-        if not self.available:
+        if not self.available or not self.supported_features:
             return None
         if self._video is None:
             self._video = VideoSource(self.printer)

@@ -3,6 +3,7 @@
 import asyncio
 import os
 import secrets
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
@@ -136,3 +137,42 @@ async def test_twin(monkeypatch):
                 await asyncio.gather(*(p.close() for p in streams))
     finally:
         t.compose("down", "--volumes", "--timeout", "5")
+
+
+@pytest.mark.skipif(not os.getenv("CLAWPRINT_SERVER_SOURCE"), reason="optional Docker fixture")
+async def test_mixed_models(monkeypatch):
+    root = Path(os.environ["CLAWPRINT_SERVER_SOURCE"])
+    if not (root / "Tests/Smoke/test_models.py").exists():
+        pytest.skip("requires the mixed-model preview")
+    monkeypatch.syspath_prepend(str(root / "Tests" / "Smoke"))
+    import test_models as models
+    import test_stack as t
+
+    cleanup = ExitStack()
+    try:
+        a, b, *_ = await asyncio.to_thread(cleanup.enter_context, models.mixed())
+        doc = parse_code(t.operator("homeassistant", "mixed").decode())
+        t.operator("printers", "grant", b, "ha-mixed")
+        client = Connection(doc)
+        async with aiohttp.ClientSession() as session:
+            result = await client.installation(session)
+            assert result["original"] == a
+            assert not result["printers"]["original"]["framesOnly"]
+            printer = result["printers"][b]
+            assert printer["framesOnly"] and printer["online"]
+            (unit,) = printer["units"]
+            assert unit["humidityLevel"] == 3 and "humidity" not in unit
+            assert not unit["canDry"]
+            assert (await client.still(session, b)).startswith(b"\xff\xd8")
+            source = VideoSource(
+                SimpleNamespace(
+                    coordinator=SimpleNamespace(client=client, session=session),
+                    accessible=True,
+                    printer_id=b,
+                    data=printer,
+                )
+            )
+            assert not source.current
+            assert await source.source() is None
+    finally:
+        await asyncio.to_thread(cleanup.close)

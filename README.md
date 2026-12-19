@@ -1,12 +1,12 @@
 # Clawprint for Home Assistant
 
-See your Bambu Lab printer, AMS humidity, remaining filament and live video on the same dashboard as the rest of your home. This **read-only** integration gets its data from [Clawprint Server](https://github.com/mthole/clawprint-server). Your iPhone, browser and Home Assistant share the server’s single camera connection to the printer.
+See your Bambu Lab printer, AMS humidity, remaining filament and camera images on the same dashboard as the rest of your home. This **read-only** integration gets its data from [Clawprint Server](https://github.com/mthole/clawprint-server). Your iPhone, browser and Home Assistant share the server’s single camera connection to the printer.
 
 Clawprint handles the spool inventory and optional drying policy. Home Assistant can chart the readings, show the camera and react to print events. Keep your existing Bambu Lab integration for other sensors or controls. Choose one owner for each task so two systems don’t start a drying cycle, debit a spool or send the same alert.
 
 ## Install
 
-For one printer, use Clawprint Server **0.4.0 or later** on your network. Multiple printers require the server’s multi-printer API and this integration at **0.2.0 or later**. The multi-printer tests use **Home Assistant Core 2026.12.2** and two simulated H2Cs. The integration needs a route from Home Assistant to the server’s HTTPS address. You can leave printer controls disabled.
+For one printer, use Clawprint Server **0.4.0 or later** on your network. Multiple printers require the server’s multi-printer API and this integration at **0.2.0 or later**. The multi-printer tests use **Home Assistant Core 2026.12.2** and simulated H-series and single-nozzle printers. The integration needs a route from Home Assistant to the server’s HTTPS address. You can leave printer controls disabled.
 
 Pick one installation method.
 
@@ -19,7 +19,7 @@ Restart Home Assistant Core after copying the files. To update manually, replace
 
 1. In your Clawprint Server folder, run `./clawprint homeassistant home`. Give each Home Assistant installation a distinct name.
 2. In Home Assistant open **Settings → Devices & services → Add integration → Clawprint**. Paste the complete code starting with `clawprint:ha1:`.
-3. Open the new device. Compare the print phase and one spool with the Clawprint dashboard. Open **Live camera** and check for motion before replacing an existing camera card.
+3. Open the new device. Compare the print phase and one spool with the Clawprint dashboard. Open **Live camera** and check the image before replacing an existing camera card. A1 and P1 cameras supply refreshing snapshots. For those models, omit `camera_view: live` from the example below.
 
 Treat the code as a password. It grants access to printer status and video until revoked. Home Assistant saves the code in its configuration, so protect your backups. The built-in HTTPS setup pins the server certificate from this code. The integration never needs your printer LAN code, an iPhone pairing or a push account.
 
@@ -75,11 +75,11 @@ cards:
 | Area | What you get |
 | --- | --- |
 | Printer | Connectivity, phase, progress and whether a finished print was collected. Collection is inferred when a closed door opens after completion. |
-| Each AMS | Humidity, measured temperature, drying target, time remaining and whether a cycle is running. Home Assistant displays temperatures in your configured units. |
+| Each AMS | Available sensors only. Relative humidity is a percentage. If the printer only reports a 1–5 humidity level, use the separate humidity level sensor. Drying target, remaining time and cycle state appear on units with a dryer. |
 | Each bay | Percentage, estimated grams, material, color, active status and source. For example, `sensor.clawprint_spool_0_2` is the third bay of unit 0. A missing estimate stays unknown. |
 | Filament check | `sensor.clawprint_supply` has a per-bay breakdown. The problem sensor turns on for a predicted shortage. Unknown means there isn’t enough verified information to decide. The comparison uses the original slice. |
 | Events | `event.clawprint_print` reports the latest new event, including `filament_shortage`, `filament_runout`, `paused`, `resumed` and `finished`. A prediction is separate from a printer-reported runout. |
-| Camera | Live video and still images through the existing shared feed. The player may take a few seconds to buffer even with a warm server. |
+| Camera | One shared feed per printer. Video-capable printers expose live video and still images. A1 and P1 cameras use snapshots only. |
 
 Status refreshes every 15 seconds. Existing events become the baseline when you connect or recover after a gap. This prevents a restart from replaying old alerts. A disconnected printer and a server that cannot be reached appear separately. If Clawprint loses the printer, its connectivity entity turns off. If Home Assistant loses Clawprint, the entities become unavailable.
 
@@ -87,7 +87,7 @@ Status refreshes every 15 seconds. Existing events become the baseline when you 
 
 - **Can’t connect** — Check that the server is up and reachable from the HA host. In the Clawprint folder run `./clawprint doctor --camera`. Check the HTTPS address and local firewall.
 - **Already configured** — Open the existing entry and select **Reconfigure**. For a rotated certificate or revoked account, issue a new code with a different name on the same server. Reconfiguring cannot move your sensors to a different server.
-- **No camera** — Verify Liveview access on the printer. Test video in a browser on the same network. Close any old direct views that still connect to the printer.
+- **No camera** — Verify Liveview access if present. Check TCP 6000 from the server to an A1 or P1, or TCP 322 for video models. Test video in a browser on the same network. Close any old direct views that still connect to the printer.
 - **Remove access** — Run `./clawprint viewers` to identify the viewer, then `./clawprint viewers revoke ha-home` for the example above. Remove the entry from Home Assistant. Removing the entry alone leaves the server credential valid.
 
 ## Development

@@ -145,6 +145,8 @@ def validate(data: Any, expected: str | None, printer: str | None = None) -> dic
             raise ValueError
         if type(data["online"]) is not bool or type(data["camera"]) is not bool:
             raise ValueError
+        if type(data.get("framesOnly", False)) is not bool:
+            raise ValueError
         if not isinstance(data["units"], list) or not isinstance(data["events"], list):
             raise TypeError
         units = set()
@@ -158,6 +160,11 @@ def validate(data: Any, expected: str | None, printer: str | None = None) -> dic
                 or not isinstance(unit["spools"], list)
                 or not isinstance(unit["name"], str)
             ):
+                raise ValueError
+            if type(unit.get("canDry", True)) is not bool:
+                raise ValueError
+            level = unit.get("humidityLevel")
+            if level is not None and (type(level) is not int or not 1 <= level <= 5):
                 raise ValueError
             units.add(uid)
             if "drying" in unit and type(unit["drying"]["minutesLeft"]) is not int:

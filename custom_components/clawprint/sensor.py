@@ -42,26 +42,39 @@ class Reading(PrinterEntity, SensorEntity):
 def unit_sensors(c, unit):
     uid, name = unit["id"], unit["name"]
     key = f"ams_{uid}_"
-    yield Reading(
-        c,
-        key + "humidity",
-        name + " humidity",
-        lambda u: u.get("humidity"),
-        uid=uid,
-        unit=PERCENTAGE,
-        kind=SensorDeviceClass.HUMIDITY,
-        measurement=True,
-    )
-    yield Reading(
-        c,
-        key + "temperature",
-        name + " temperature",
-        lambda u: u.get("temperature"),
-        uid=uid,
-        unit=UnitOfTemperature.CELSIUS,
-        kind=SensorDeviceClass.TEMPERATURE,
-        measurement=True,
-    )
+    if "humidity" in unit or "canDry" not in unit:
+        yield Reading(
+            c,
+            key + "humidity",
+            name + " humidity",
+            lambda u: u.get("humidity"),
+            uid=uid,
+            unit=PERCENTAGE,
+            kind=SensorDeviceClass.HUMIDITY,
+            measurement=True,
+        )
+    elif "humidityLevel" in unit:
+        # An ordinal level isn't a percentage and must never enter an RH graph.
+        yield Reading(
+            c,
+            key + "humidity_level",
+            name + " humidity level",
+            lambda u: u.get("humidityLevel"),
+            uid=uid,
+        )
+    if "temperature" in unit or "canDry" not in unit:
+        yield Reading(
+            c,
+            key + "temperature",
+            name + " temperature",
+            lambda u: u.get("temperature"),
+            uid=uid,
+            unit=UnitOfTemperature.CELSIUS,
+            kind=SensorDeviceClass.TEMPERATURE,
+            measurement=True,
+        )
+    if not unit.get("canDry", True):
+        return
     yield Reading(
         c,
         key + "target",
@@ -75,7 +88,7 @@ def unit_sensors(c, unit):
         c,
         key + "remaining",
         name + " drying time remaining",
-        lambda u: u.get("drying", {}).get("minutesLeft", 0),
+        lambda u: u.get("drying", {}).get("minutesLeft", 0) if u.get("canDry", True) else None,
         uid=uid,
         unit=UnitOfTime.MINUTES,
         kind=SensorDeviceClass.DURATION,

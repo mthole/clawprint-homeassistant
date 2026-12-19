@@ -103,9 +103,14 @@ def discover(entry, add, printer_factory, unit_factory=None, spool_factory=None)
                 continue
             for unit in data["units"]:
                 uid = unit["id"]
-                if (key, uid) not in known:
-                    new.extend(unit_factory(printer, unit))
-                    known.add((key, uid))
+                # A later report can reveal additional sensors or a dryer.
+                signature = (key, uid, frozenset(unit), unit.get("canDry"))
+                if signature not in known:
+                    for entity in unit_factory(printer, unit):
+                        if entity.unique_id not in known:
+                            new.append(entity)
+                            known.add(entity.unique_id)
+                    known.add(signature)
                 if spool_factory:
                     for spool in unit["spools"]:
                         slot = (key, uid, spool["key"])
